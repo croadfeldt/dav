@@ -22,3 +22,7 @@ jobs:
       - run: ansible-lint ansible/
       # Jinja *.j2 templates: syntax-parse (yamllint cannot read Jinja).
       - run: python3 tests/lint_templates.py
+      # Every third-party module the engine imports is declared in its requirements
+      # (an undeclared one vanished from the image and failed every set run).
+      - run: python3 tests/check_engine_imports.py --self-test
+      - run: python3 tests/check_engine_imports.py
