@@ -1,0 +1,77 @@
+{# The image builds: one ImageStream and one BuildConfig per DAV image.
+
+   Each BuildConfig builds from Git (dav_source_repo_url at dav_source_ref),
+   so a build needs no upload. Two things start one:
+     - the dav-build-on-merge CronJob (build-on-merge.yaml.j2), when the branch
+       has a commit under the BuildConfig's watched paths;
+     - `oc start-build <name> --from-dir=<dir>`, which this role uses to build
+       the working tree. A binary upload overrides the Git source for that
+       build only.
+   The cluster takes no inbound traffic from GitHub, so there is no webhook
+   trigger; ConfigChange builds once when a BuildConfig is created.
+
+   dav.io/watch-paths lists the repo paths that rebuild the image. It defaults
+   to contextDir when absent.
+#}
+{% set builds = [
+  {"name": "dav-engine", "context": "engine", "dockerfile": "Containerfile",
+   "enabled": true, "local_lookup": false},
+  {"name": "dav-docs-mcp", "context": "mcp/dav-docs-mcp", "dockerfile": "Containerfile",
+   "enabled": dav_build_mcp_images | bool, "local_lookup": false},
+  {"name": "dav-ops-mcp", "context": "mcp/dav-ops-mcp", "dockerfile": "Containerfile",
+   "enabled": dav_build_mcp_images | bool, "local_lookup": false},
+  {"name": "dav-review-api", "context": "review-console/api", "dockerfile": "Containerfile",
+   "enabled": review_console_build_images | bool, "local_lookup": false},
+  {"name": "dav-review-ui", "context": "review-console/ui", "dockerfile": "Containerfile",
+   "enabled": review_console_build_images | bool, "local_lookup": false},
+  {"name": "dav-recording-worker", "context": "review-console/api", "dockerfile": "Containerfile.worker",
+   "enabled": dav_recording_worker_enabled | bool, "local_lookup": true},
+] %}
+{% for b in builds if b.enabled %}
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: {{ b.name }}
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+spec:
+  lookupPolicy:
+    local: {{ b.local_lookup | lower }}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: {{ b.name }}
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    dav.io/build-on-merge: "{{ dav_build_on_merge_enabled | bool | lower }}"
+  annotations:
+    dav.io/watch-paths: "{{ b.context }}"
+    # A merge into a BuildConfig made by an older role keeps its Binary source
+    # next to the Git one, which the API rejects. Argo CD replaces instead;
+    # this role does the same with force: true (tasks/builds.yaml).
+    argocd.argoproj.io/sync-options: Replace=true
+spec:
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: {{ dav_source_repo_url }}
+      ref: {{ dav_source_ref }}
+    contextDir: {{ b.context }}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: {{ b.dockerfile }}
+  output:
+    to:
+      kind: ImageStreamTag
+      name: "{{ b.name }}:latest"
+  triggers:
+    - type: ConfigChange
+  successfulBuildsHistoryLimit: 5
+  failedBuildsHistoryLimit: 5
+{% endfor %}

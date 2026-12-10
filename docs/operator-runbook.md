@@ -565,7 +565,7 @@ If any of these fail, **diagnose before Phase 3**. Common smoke-test failure mod
 | MCP tool calls fail with `connection refused` | DNS or service routing in `dav` namespace | Check `oc get svc -n dav dav-docs-mcp`; service should expose port 8080 |
 | Agent runs but analysis has no `components_required` etc. | Prompt isn't generating valid output (model mismatch, thinking-mode token leak) | Confirm `--no-enable-thinking` is set; check raw agent output in logs |
 | JSON schema validation fails on output | Model returning malformed JSON | Increase `--max-tool-calls` if it's running out before producing final answer; or check for guided-JSON support on the inference endpoint |
-| Engine crashes on import | Image was built against a broken commit | `oc get builds -n dav`; rebuild engine image: `ansible-playbook ... --tags engine` |
+| Engine crashes on import | Image was built against a broken commit | `oc get builds -n dav`; a merge to `main` rebuilds it within 10 minutes (`dav-build-on-merge`); to rebuild now: `oc start-build dav-engine -n dav`, or from a working tree `ansible-playbook ... --tags engine` |
 | Wall time > 30 min | Inference endpoint slow or saturated | `curl ${DAV_INFERENCE_ENDPOINT}/models` from inside a cluster pod (`oc rsh` then curl); check llama.cpp is responsive |
 
 ---
@@ -785,7 +785,7 @@ Decisions for what comes next based on what the run surfaced.
 ### If the run surfaced bugs (most likely outcome)
 
 - Fix the bug in the relevant code path
-- Re-deploy the affected component (`ansible-playbook ... --tags engine` for engine fixes, `--tags mcp` for MCP fixes)
+- Merge the fix; `dav-build-on-merge` rebuilds the affected image within 10 minutes. To deploy an unmerged tree: `ansible-playbook ... --tags engine` for engine fixes, `--tags mcp` for MCP fixes
 - Re-run
 
 ### If wall time was way off the estimate

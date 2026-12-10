@@ -60,7 +60,8 @@
 # lint/e2e harness (ui/lint.sh) runs `npm install`, leaving a 17MB / ~1400-file
 # gitignored ui/node_modules tree. copy walks it file-by-file (20+ min) and would
 # bloat the image; the build only needs the static index.html + nginx conf. --delete
-# keeps the staging dir clean across runs (the _vendor dir is recreated just below).
+# keeps the staging dir clean across runs. The API's _vendor/compare.py is committed
+# (tests/check_vendored.py keeps it identical to engine/), so rsync carries it.
 - name: Stage review console source into the build context (exclude dev cruft)
   ansible.builtin.command:
     cmd: >-
@@ -75,81 +76,6 @@
 # Vendor the engine's pure semantic-analysis comparator into the API image at build
 # time (single source of truth in engine/; never a hand-maintained fork). The API
 # reuses it server-side for static + dynamic prompt A/B. See app/analysis_compare.py.
-- name: Ensure the API _vendor dir exists in the build context
-  ansible.builtin.file:
-    path: /tmp/dav-review-build/api/app/_vendor
-    state: directory
-    mode: "0755"
-  when: review_console_build_images | bool
-
-- name: Vendor the engine analysis comparator into the API build context
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../engine/src/dav/evaluator/compare.py"
-    dest: "/tmp/dav-review-build/api/app/_vendor/compare.py"
-    mode: preserve
-  when: review_console_build_images | bool
-
-- name: Mark the API _vendor dir as a package
-  ansible.builtin.copy:
-    content: "# Build-time vendored modules (single source in engine/). Do not edit.\n"
-    dest: "/tmp/dav-review-build/api/app/_vendor/__init__.py"
-    mode: "0644"
-  when: review_console_build_images | bool
-
-- name: Check if review console API ImageStream exists
-  kubernetes.core.k8s_info:
-    kind: ImageStream
-    api_version: image.openshift.io/v1
-    namespace: "{{ dav_namespace }}"
-    name: dav-review-api
-  register: review_api_is_check
-  when: review_console_build_images | bool
-
-- name: Create review console API ImageStream
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: image.openshift.io/v1
-      kind: ImageStream
-      metadata:
-        name: dav-review-api
-        namespace: "{{ dav_namespace }}"
-  when:
-    - review_console_build_images | bool
-    - review_api_is_check.resources | length == 0
-
-- name: Check if review console API BuildConfig exists
-  kubernetes.core.k8s_info:
-    kind: BuildConfig
-    api_version: build.openshift.io/v1
-    namespace: "{{ dav_namespace }}"
-    name: dav-review-api
-  register: review_api_bc_check
-  when: review_console_build_images | bool
-
-- name: Create review console API BuildConfig
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: build.openshift.io/v1
-      kind: BuildConfig
-      metadata:
-        name: dav-review-api
-        namespace: "{{ dav_namespace }}"
-      spec:
-        source:
-          type: Binary
-        strategy:
-          type: Docker
-          dockerStrategy:
-            dockerfilePath: Containerfile
-        output:
-          to:
-            kind: ImageStreamTag
-            name: "dav-review-api:latest"
-  when:
-    - review_console_build_images | bool
-    - review_api_bc_check.resources | length == 0
 
 - name: Stamp build provenance onto the API BuildConfig
   # `oc start-build --build-arg` is ACCEPTED AND SILENTLY DROPPED for Binary builds --
@@ -186,67 +112,29 @@
   register: review_api_build
   when: review_console_build_images | bool
 
+- name: Clear the build provenance from the API BuildConfig
+  # The stamp above is for this binary build only. Left in place, every later
+  # build from Git (dav-build-on-merge) would label its image with this commit.
+  kubernetes.core.k8s:
+    state: patched
+    kind: BuildConfig
+    api_version: build.openshift.io/v1
+    namespace: "{{ dav_namespace }}"
+    name: dav-review-api
+    merge_type: merge
+    definition:
+      spec:
+        strategy:
+          dockerStrategy:
+            buildArgs: []
+  when: review_console_build_images | bool
+
 - name: Report API build result
   ansible.builtin.debug:
     msg: "Review API build: {{ review_api_build.stdout | default('skipped') }}"
   when: review_console_build_images | bool
 
 # --- UI image build (BuildConfig + binary build) ---
-
-- name: Check if review console UI ImageStream exists
-  kubernetes.core.k8s_info:
-    kind: ImageStream
-    api_version: image.openshift.io/v1
-    namespace: "{{ dav_namespace }}"
-    name: dav-review-ui
-  register: review_ui_is_check
-  when: review_console_build_images | bool
-
-- name: Create review console UI ImageStream
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: image.openshift.io/v1
-      kind: ImageStream
-      metadata:
-        name: dav-review-ui
-        namespace: "{{ dav_namespace }}"
-  when:
-    - review_console_build_images | bool
-    - review_ui_is_check.resources | length == 0
-
-- name: Check if review console UI BuildConfig exists
-  kubernetes.core.k8s_info:
-    kind: BuildConfig
-    api_version: build.openshift.io/v1
-    namespace: "{{ dav_namespace }}"
-    name: dav-review-ui
-  register: review_ui_bc_check
-  when: review_console_build_images | bool
-
-- name: Create review console UI BuildConfig
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: build.openshift.io/v1
-      kind: BuildConfig
-      metadata:
-        name: dav-review-ui
-        namespace: "{{ dav_namespace }}"
-      spec:
-        source:
-          type: Binary
-        strategy:
-          type: Docker
-          dockerStrategy:
-            dockerfilePath: Containerfile
-        output:
-          to:
-            kind: ImageStreamTag
-            name: "dav-review-ui:latest"
-  when:
-    - review_console_build_images | bool
-    - review_ui_bc_check.resources | length == 0
 
 - name: Stamp build provenance onto the UI BuildConfig
   # `oc start-build --build-arg` is ACCEPTED AND SILENTLY DROPPED for Binary builds --
@@ -281,6 +169,23 @@
       -n {{ dav_namespace }}
       --wait
   register: review_ui_build
+  when: review_console_build_images | bool
+
+- name: Clear the build provenance from the UI BuildConfig
+  # The stamp above is for this binary build only. Left in place, every later
+  # build from Git (dav-build-on-merge) would label its image with this commit.
+  kubernetes.core.k8s:
+    state: patched
+    kind: BuildConfig
+    api_version: build.openshift.io/v1
+    namespace: "{{ dav_namespace }}"
+    name: dav-review-ui
+    merge_type: merge
+    definition:
+      spec:
+        strategy:
+          dockerStrategy:
+            buildArgs: []
   when: review_console_build_images | bool
 
 - name: Report UI build result

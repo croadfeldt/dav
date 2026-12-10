@@ -117,6 +117,30 @@ def test_engine_commit_caches():
     assert_eq(c2, "deadbeef", "second cached")
     assert_eq(mrun.call_count, 1, "single subprocess invocation")
 
+def test_engine_commit_reads_openshift_build_commit():
+    """A Git build keeps the "unknown" placeholder; the env var wins over git."""
+    reset_caches()
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    with mock.patch.dict("os.environ", {"OPENSHIFT_BUILD_COMMIT": sha}), \
+            mock.patch("subprocess.run") as mrun:
+        result = engine_commit_string()
+    reset_caches()
+    assert_eq(result, sha, "commit from OPENSHIFT_BUILD_COMMIT")
+    assert_eq(mrun.call_count, 0, "git not consulted")
+
+def test_engine_commit_falls_back_to_git_without_env():
+    reset_caches()
+    fake = mock.MagicMock()
+    fake.returncode = 0
+    fake.stdout = "feedface\n"
+    fake.stderr = ""
+    env = {k: v for k, v in __import__("os").environ.items() if k != "OPENSHIFT_BUILD_COMMIT"}
+    with mock.patch.dict("os.environ", env, clear=True), \
+            mock.patch("subprocess.run", return_value=fake):
+        result = engine_commit_string()
+    reset_caches()
+    assert_eq(result, "feedface", "git when no build env")
+
 # --- consumer_version_string tests ---
 
 def test_consumer_version_returns_empty_for_none():

@@ -112,6 +112,9 @@ dav_build_mcp_images: true
 # --- Review Console ---
 review_console_enable_oauth: true
 review_console_build_images: true
+# The recording worker (review-console/deploy/recording-worker.yaml) runs here,
+# so its image is built with the others.
+dav_recording_worker_enabled: true
 # review_console_hostname is site-specific; supplied via vars.local.yaml.
 
 # Postgres backing store (single-replica, PVC-backed)
