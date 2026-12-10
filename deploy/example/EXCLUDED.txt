@@ -1,0 +1,7 @@
+Rendered by ansible/render_manifests.py. Not in this tree:
+- Job/dav-corpus-loader-{{ lookup('pipe', 'date +%s') }}: a one-shot run, not desired state (tasks/corpus.yaml: Deploy corpus loader job)
+- Secret/dav-fernet-key: never written to Git; tasks/secrets.yaml creates it from the vault (tasks/secrets.yaml: Create per-repo credential Fernet key Secret)
+- Secret/dav-review-admin-bootstrap: never written to Git; tasks/secrets.yaml creates it from the vault (tasks/secrets.yaml: Create review console admin bootstrap secret)
+- Secret/dav-review-db-creds: never written to Git; tasks/secrets.yaml creates it from the vault (tasks/secrets.yaml: Create review console Postgres credentials secret)
+- Secret/dav-review-ui-session: never written to Git; tasks/secrets.yaml creates it from the vault (tasks/secrets.yaml: Create review console oauth-proxy session secret)
+- Secret/github-webhook-secret: never written to Git; tasks/secrets.yaml creates it from the vault (tasks/secrets.yaml: Create GitHub webhook secret)

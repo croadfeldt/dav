@@ -1,0 +1,31 @@
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: dav-recording-worker
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+    dav.io/build-on-merge: 'true'
+  annotations:
+    dav.io/watch-paths: review-console/api
+    argocd.argoproj.io/sync-options: Replace=true
+spec:
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: https://github.com/croadfeldt/dav.git
+      ref: main
+    contextDir: review-console/api
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Containerfile.worker
+  output:
+    to:
+      kind: ImageStreamTag
+      name: dav-recording-worker:latest
+  triggers:
+  - type: ConfigChange
+  successfulBuildsHistoryLimit: 5
+  failedBuildsHistoryLimit: 5

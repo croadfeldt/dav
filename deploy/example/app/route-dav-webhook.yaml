@@ -1,0 +1,14 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: dav-webhook
+  namespace: dav
+spec:
+  host: dav-webhook.apps.your-cluster.example.com
+  to:
+    kind: Service
+    name: el-dav-repo-listener
+  port:
+    targetPort: http-listener
+  tls:
+    termination: edge

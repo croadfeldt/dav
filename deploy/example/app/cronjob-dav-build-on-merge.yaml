@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dav-build-on-merge
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+spec:
+  schedule: '*/10 * * * *'
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: dav
+            app.kubernetes.io/component: build-on-merge
+        spec:
+          serviceAccountName: dav-build-on-merge
+          restartPolicy: Never
+          containers:
+          - name: build-on-merge
+            image: registry.access.redhat.com/ubi9/python-311:latest
+            command:
+            - python3
+            - /opt/build-on-merge/build_on_merge.py
+            env:
+            - name: HOME
+              value: /tmp
+            volumeMounts:
+            - name: script
+              mountPath: /opt/build-on-merge
+              readOnly: true
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                cpu: 500m
+                memory: 256Mi
+          volumes:
+          - name: script
+            configMap:
+              name: dav-build-on-merge

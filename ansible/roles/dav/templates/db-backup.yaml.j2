@@ -1,29 +1,37 @@
-# Daily logical backup of the DAV Postgres DB (all schemas: public + every tenant_*).
-# pg_dump -Fc via the same postgres-16 image (version-matched), to a CephFS RWX PVC,
-# 14-day retention. The DB had NO backup before this (no RBD snapshot, no dump cron) —
-# a schema-per-tenant DB with no backup is the real risk surfaced 2026-06-23.
-# TODO: fold into ansible/roles/dav (co-locate with the cert-renewal CronJob).
+{# Daily logical backup of the review console's Postgres DB (all schemas:
+   public + every tenant_*). pg_dump -Fc with the same postgres-16 image as the
+   DB (version-matched), to an RWX PVC, with retention. The DB had no backup
+   before this (2026-06-23). Was hand-applied from
+   review-console/deploy/dav-db-backup.yaml until 2026-12.
+   Vars: dav_db_backup_enabled, dav_db_backup_schedule,
+         dav_db_backup_retention_days, dav_db_backup_pvc_size,
+         dav_db_backup_storage_class.
+#}
+{% if dav_db_backup_enabled | bool %}
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: dav-db-backups
-  namespace: dav
+  namespace: {{ dav_namespace }}
   labels: { app: dav-review, component: db-backup }
 spec:
   accessModes: [ReadWriteMany]
-  storageClassName: ocs-external-storagecluster-cephfs
+{% if dav_db_backup_storage_class %}
+  storageClassName: {{ dav_db_backup_storage_class }}
+{% endif %}
   resources:
     requests:
-      storage: 20Gi
+      storage: {{ dav_db_backup_pvc_size }}
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: dav-db-backup
-  namespace: dav
+  namespace: {{ dav_namespace }}
   labels: { app: dav-review, component: db-backup }
 spec:
-  schedule: "0 6 * * *"          # 06:00 UTC daily
+  schedule: "{{ dav_db_backup_schedule }}"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -48,8 +56,8 @@ spec:
                   echo "[$(date -u)] pg_dump -> ${out}"
                   pg_dump -Fc --no-owner --no-privileges "$DATABASE_URL" -f "${out}"
                   ls -la "${out}"
-                  echo "retention: pruning dumps older than 14 days"
-                  find /backup -name 'dav_review-*.dump' -mtime +14 -print -delete
+                  echo "retention: pruning dumps older than {{ dav_db_backup_retention_days }} days"
+                  find /backup -name 'dav_review-*.dump' -mtime +{{ dav_db_backup_retention_days }} -print -delete
                   echo "[$(date -u)] backup complete"
               env:
                 - name: DATABASE_URL
@@ -64,3 +72,4 @@ spec:
             - name: backups
               persistentVolumeClaim:
                 claimName: dav-db-backups
+{% endif %}

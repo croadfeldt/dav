@@ -1,0 +1,445 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: dav-run-corpus
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+spec:
+  description: |
+    Run DAV stage 2 analysis across an entire UC corpus.
+  params:
+  - name: corpus-subdir
+    type: string
+    description: |
+      Path to the UC corpus, relative to the workspace root.
+      Default matches the corpus subdirectory created by the
+      upstream consumer-corpus-sync task in pipeline-stage2.
+    default: corpus/use-cases
+  - name: spec-subdir
+    type: string
+    description: |
+      Path to the consumer's spec content (used as
+      --consumer-content-path so the analyzer can read
+      consumer_version from dav-version.yaml).
+    default: spec
+  - name: output-subdir
+    type: string
+    description: |
+      Path under the workspace where run results land. The runner
+      creates a <run-id> subdirectory inside this.
+    default: results
+  - name: mode
+    type: string
+    description: verification | reproduce | explore
+    default: verification
+  - name: sample-count
+    type: string
+    description: |
+      Override the mode's default sample count. Empty string = use
+      mode default (3 / 1 / 10 for verification / reproduce / explore).
+    default: ''
+  - name: sample-concurrency
+    type: string
+    description: |
+      How many of a UC's ensemble samples to run in parallel. The samples
+      are independent random-seed runs, so this is a pure throughput win
+      (no effect on results) — it lets vLLM batch them on an otherwise
+      idle GPU. Empty / "1" = serial (legacy). Set to the sample count to
+      run the whole ensemble at once.
+    default: ''
+  - name: uc-concurrency
+    type: string
+    description: |
+      How many UCs to analyze in parallel. UCs are independent agent loops
+      (per-UC seeds derive from the UC uuid; per-UC MCP/inference clients) so
+      this is a pure wall-clock win — vLLM batches the concurrent streams.
+      Effective in-flight requests = uc-concurrency × sample-concurrency.
+      Empty / "1" = serial (legacy).
+    default: ''
+  - name: seed
+    type: string
+    description: |
+      Override the seed (verification: base seed; reproduce: the seed).
+      Empty string = derive from UC uuid.
+    default: ''
+  - name: halt-on-error
+    type: string
+    description: true | false — stop the run on first UC failure
+    default: 'false'
+  - name: inference-endpoint
+    type: string
+    description: OpenAI-compatible inference base URL
+    default: http://inference.example.local:8000/v1
+  - name: inference-model
+    type: string
+    description: Model name served at the endpoint
+    default: qwen
+  - name: pass1-inference-endpoint
+    type: string
+    description: |
+      Optional inference base URL used for pass 1 (explore/enumerate) only.
+      Empty (default) = run both passes on inference-endpoint.
+    default: ''
+  - name: pass1-inference-model
+    type: string
+    description: |
+      Model served at pass1-inference-endpoint. Required when that is set;
+      the engine refuses the run if one is given without the other.
+    default: ''
+  - name: inference-topology
+    type: string
+    description: |
+      Operator-supplied label describing the inference topology
+      (e.g. 'dual-r9700-tp2-q8' or 'single-l4-fp16'). Stamped onto
+      AnalysisMetadata.inference_topology for run provenance.
+      Empty string is acceptable.
+    default: ''
+  - name: mcp-url
+    type: string
+    description: dav-docs-mcp base URL
+    default: http://dav-docs-mcp.dav.svc:8080
+  - name: consumer-profile-path
+    type: string
+    description: |
+      Path to a consumer profile YAML (relative to workspace).
+      Empty = use built-in DCM reference profile.
+    default: ''
+  - name: spec-namespaces
+    type: string
+    description: |
+      Comma-separated list of role=spec namespaces the engine should
+      focus the LLM on for this run. Empty = no narrowing. Exposed to
+      the engine via the DAV_SPEC_NAMESPACES_FILTER env var; engine
+      injects this as a focus hint into the LLM system prompt. Soft
+      enforcement — the MCP itself still holds every spec namespace.
+    default: ''
+  - name: use-key
+    type: string
+    description: |
+      model_use_profiles use_key for this run (one of:
+      evaluation_verification, evaluation_explore,
+      evaluation_reproduce, arch_review, uc_assist, enhancement).
+      Recorded in run-summary.yaml.effective_sampling.use_key for
+      provenance. Empty = unspecified (engine treats as no profile).
+    default: ''
+  - name: capabilities-json
+    type: string
+    description: |
+      JSON object of model_configs.capabilities for the inference
+      model. Engine drops disallowed params at body-build time per
+      EndpointConfig.capabilities. Empty / "{}" = no filtering.
+    default: ''
+  - name: use-profile-json
+    type: string
+    description: |
+      JSON object of model_use_profiles.params for (this model × this
+      use_key). Layer between mode defaults and explicit CLI overrides.
+      Empty / "{}" = mode defaults apply.
+    default: ''
+  - name: stage2-two-pass
+    type: string
+    description: |
+      Forces stage-2 two-pass mode on/off via the DAV_STAGE2_TWO_PASS
+      env var. "1" (default) runs the two-pass explore → findings →
+      synthesize flow added 2026-05-28; "0" runs the legacy
+      single-pass body. Surfaced as a per-run override so operators
+      can A/B without an engine rebuild — added 2026-05-29 for the
+      Qwen3.6-27B MTP investigation.
+    default: '1'
+  - name: grounding-nudge
+    type: string
+    description: |
+      #45b grounding nudge. "1"/"true" injects (via DAV_GROUNDING_NUDGE) a
+      terse, OFF-by-default behavioral push toward spec-anchored claims —
+      the lever the 2026-05-30 72B eval isolated. Per-run override so it can
+      be A/B-validated against exploration_delta + the shallow signal before
+      it is ever made the default. "0" (default) = no nudge, production prompt.
+    default: '0'
+  - name: stage2-context
+    type: string
+    description: |
+      #93/#125 per-project Evaluation (stage-2) prompt context. The API populates
+      this (via DAV_STAGE2_CONTEXT) with the project's resolved Evaluation prompt
+      (use-category → project → base). Empty default = byte-identical production
+      prompt (held); a non-empty value is only ever set by an A/B experiment's
+      candidate arm until a win promotes it.
+    default: ''
+  - name: max-tool-calls
+    type: string
+    default: '30'
+  - name: max-tokens
+    type: string
+    default: '10240'
+  - name: request-timeout-seconds
+    type: string
+    description: |
+      Per-request HTTP timeout (seconds) for the engine's inference
+      calls. Empty = engine default (900). Must satisfy
+      max-tokens / decode-throughput(tok/s) < this value or long
+      generations die client-side; the engine logs a run-start
+      WARNING when the math cannot work.
+      Site default comes from dav_stage2_request_timeout_seconds, which
+      should be set from the SLOWEST backend this install actually serves
+      (and must stay under the inference route's own timeout, or the route
+      cuts the request first and the engine's value never applies).
+    default: '1700'
+  - name: cache-prompt
+    type: string
+    description: |
+      Tri-state: "" (default) = engine per-mode default
+      (verification/explore=on, reproduce=off); "true" forwards
+      --cache-prompt (force on); "false" forwards --no-cache-prompt
+      (force off). Previously "false" forwarded nothing, silently
+      falling through to the mode default — an explicit off was a
+      no-op.
+    default: ''
+  - name: log-level
+    type: string
+    default: INFO
+  - name: uc-handles
+    type: string
+    description: |
+      Optional comma-separated list of UC `handle:` values. When set,
+      the engine processes ONLY those UCs from the corpus subpath,
+      skipping siblings. Used by the console for Set runs and
+      single-UC test evaluations. Empty = run everything (existing
+      directory-scoped behavior).
+    default: ''
+  - name: uc-uuids
+    type: string
+    description: |
+      Optional comma-separated list of UC `uuid:` values. Same as
+      uc-handles but matches on UUID. Combined with uc-handles via OR.
+    default: ''
+  - name: known-capability-ids
+    type: string
+    description: |
+      Optional comma-separated catalog capability ids (the project's
+      capability_catalog cap_keys). When set, the engine enum-constrains
+      gaps_identified[].capability_id to these in guided-JSON and lists them
+      in the prompt, giving gaps a stable cross-run identity (ADR-009).
+      Empty = unconstrained free string (existing behavior).
+    default: ''
+  - name: capability-catalog-b64
+    type: string
+    description: |
+      Optional base64(JSON {capability id: human name}) for the E1
+      untagged-gap classifier prompt. Ids for validation still come from
+      known-capability-ids. Empty = tagger has no names.
+    default: ''
+  - name: tag-untagged-gaps
+    type: string
+    description: |
+      "true" enables the E1 post-sample untagged-gap classifier
+      (dav.ai.gap_tagger). Default off until the fixture battery proves
+      the delta.
+    default: ''
+  - name: enable-thinking
+    type: string
+    default: ''
+    description: 'Reasoning toggle for Qwen3-style templates. Only "true" enables thinking (no flag → the server chat template decides); empty or "false" forward --no-enable-thinking (chat_template_kwargs enable_thinking=false on the wire), which is the default so existing runs keep their no-think behaviour. Before this the step ALSO passed --no-enable-thinking unconditionally, so "true" was a no-op (the per-run toggle from #133 never actually worked). The thinking A/B lever (task #31); same shape as cache-prompt.'
+  - name: derived-verdicts
+    type: string
+    description: |
+      "true" enables criteria-derived verdicts on refuse-semantics UCs
+      (derived-verdicts-design.md). Default off; battery-gated.
+    default: ''
+  - name: criterion-anchor
+    type: string
+    description: |
+      "true" anchors gap reporting to the UC's own success criteria (E4
+      placement-scatter fix). Default off; battery-gated.
+    default: ''
+  - name: multi-lens
+    type: string
+    description: |
+      "true" enables ADR-011 multi-lens analysis (shared pass-1, per-lens
+      pass-2, union across lenses). Default off; battery-gated.
+    default: ''
+  - name: managed-uc-uuids
+    type: string
+    description: |
+      Comma-separated managed-UC UUIDs to fetch from the console API
+      and include alongside corpus UCs. Used by the console's Test
+      evaluation for unpushed managed UCs — the engine materializes
+      them into a temp dir at run start and processes them like any
+      corpus UC. Requires console-api-url.
+    default: ''
+  - name: console-api-url
+    type: string
+    description: |
+      Base URL of the DAV review console API used to fetch managed
+      UCs. In-cluster default points at the API Service. Only used
+      when managed-uc-uuids is non-empty.
+    default: http://dav-review-api.dav.svc.cluster.local:8000
+  workspaces:
+  - name: source
+    description: |
+      Shared workspace containing the consumer corpus, spec content,
+      and the results directory.
+  steps:
+  - name: run-corpus
+    image: image-registry.openshift-image-registry.svc:5000/dav/dav-engine:latest
+    workingDir: $(workspaces.source.path)
+    env:
+    - name: PYTHONUNBUFFERED
+      value: '1'
+    - name: DAV_SPEC_NAMESPACES_FILTER
+      value: $(params.spec-namespaces)
+    - name: DAV_STAGE2_TWO_PASS
+      value: $(params.stage2-two-pass)
+    - name: DAV_GROUNDING_NUDGE
+      value: $(params.grounding-nudge)
+    - name: DAV_STAGE2_CONTEXT
+      value: $(params.stage2-context)
+    - name: DAV_CRITERION_ANCHOR
+      value: $(params.criterion-anchor)
+    - name: DAV_API_TOKEN_PATH
+      value: /var/run/secrets/dav/api-token
+    volumeMounts:
+    - name: dav-api-token
+      mountPath: /var/run/secrets/dav
+      readOnly: true
+    script: |
+      #!/bin/sh
+      set -e
+
+      echo "=== DAV corpus run ==="
+      echo "  Corpus:         $(params.corpus-subdir)"
+      echo "  Spec content:   $(params.spec-subdir)"
+      echo "  Output:         $(params.output-subdir)"
+      echo "  Mode:           $(params.mode)"
+      echo "  Inference:      $(params.inference-endpoint)"
+      echo "  Model:          $(params.inference-model)"
+      if [ -n "$(params.pass1-inference-endpoint)" ]; then
+        # Log the split explicitly: a run whose verdicts silently came from
+        # the cheap model looks identical in the output, so provenance has to
+        # be visible in the log as well as in AnalysisMetadata.
+        echo "  Pass-1 model:   $(params.pass1-inference-model) @ $(params.pass1-inference-endpoint)"
+        echo "  Pass-2 model:   $(params.inference-model) (verdict)"
+      fi
+      echo "  MCP:            $(params.mcp-url)"
+      echo ""
+
+      mkdir -p "$(params.output-subdir)"
+
+      # Build optional args
+      OPTIONAL_ARGS=""
+      if [ -n "$(params.sample-count)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --sample-count $(params.sample-count)"
+      fi
+      if [ -n "$(params.sample-concurrency)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --sample-concurrency $(params.sample-concurrency)"
+      fi
+      if [ -n "$(params.uc-concurrency)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --uc-concurrency $(params.uc-concurrency)"
+      fi
+      if [ -n "$(params.seed)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --seed $(params.seed)"
+      fi
+      if [ "$(params.halt-on-error)" = "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --halt-on-error"
+      fi
+      # Reasoning is OFF unless the run explicitly asks for it ("true"):
+      # empty/"false" forward --no-enable-thinking (the historical default);
+      # only "true" lets the server chat template enable thinking.
+      if [ "$(params.enable-thinking)" != "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --no-enable-thinking"
+      fi
+      # cache-prompt is tri-state. "true"/"false" forward the matching
+      # flag; empty falls through to the engine's per-mode default. An
+      # explicit "false" used to be a silent no-op — it forwarded nothing.
+      if [ "$(params.cache-prompt)" = "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --cache-prompt"
+      elif [ "$(params.cache-prompt)" = "false" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --no-cache-prompt"
+      fi
+      # max-tokens / request-timeout: forward only when set so the
+      # engine's "flag absent = use_profile → default" resolution fires.
+      if [ -n "$(params.max-tokens)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --max-tokens $(params.max-tokens)"
+      fi
+      if [ -n "$(params.request-timeout-seconds)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --request-timeout-seconds $(params.request-timeout-seconds)"
+      fi
+      if [ -n "$(params.consumer-profile-path)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --consumer-profile $(params.consumer-profile-path)"
+      fi
+      if [ -n "$(params.uc-handles)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --uc-handles $(params.uc-handles)"
+      fi
+      if [ -n "$(params.uc-uuids)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --uc-uuids $(params.uc-uuids)"
+      fi
+      if [ -n "$(params.known-capability-ids)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --known-capability-ids $(params.known-capability-ids)"
+      fi
+      if [ -n "$(params.capability-catalog-b64)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --capability-catalog-b64 $(params.capability-catalog-b64)"
+      fi
+      if [ "$(params.tag-untagged-gaps)" = "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --tag-untagged-gaps"
+      fi
+      if [ "$(params.derived-verdicts)" = "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --derived-verdicts"
+      fi
+      if [ "$(params.multi-lens)" = "true" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --multi-lens"
+      fi
+      if [ -n "$(params.managed-uc-uuids)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --managed-uc-uuids $(params.managed-uc-uuids) --console-api-url $(params.console-api-url)"
+      fi
+      # Both flags or neither — the engine errors on a half-configured split
+      # rather than quietly running pass 1 on the pass-2 model.
+      if [ -n "$(params.pass1-inference-endpoint)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --pass1-inference-endpoint $(params.pass1-inference-endpoint) --pass1-inference-model $(params.pass1-inference-model)"
+      fi
+
+      # Note: thinking is off by default via the enable-thinking guard in
+      # OPTIONAL_ARGS above (see prompts.py rationale); an explicit
+      # enable-thinking="true" on the run turns it on. We hardcode
+      # it on; if a non-Qwen3 endpoint is used, the flag is harmless.
+      # Per-(model, use) override args. Only forwarded when set so the
+      # engine's "missing flag = use defaults" branch fires correctly.
+      #
+      # capabilities-json / use-profile-json contain JSON with spaces,
+      # which gets argv-split by the shell when interpolated unquoted
+      # into OPTIONAL_ARGS. Write to tmpfiles and pass `@/path` syntax
+      # (engine.stages.run_corpus._parse_engine_json reads the file).
+      # Single-quoting the param expansion in echo is safe for our
+      # JSON shapes (keys/values are bool/int/string-without-quotes);
+      # if we ever embed strings with apostrophes here, switch to a
+      # heredoc or base64.
+      if [ -n "$(params.use-key)" ]; then
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --use-key $(params.use-key)"
+      fi
+      if [ -n "$(params.capabilities-json)" ] && [ "$(params.capabilities-json)" != "{}" ]; then
+        printf '%s\n' '$(params.capabilities-json)' > /tmp/dav-capabilities.json
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --capabilities-json @/tmp/dav-capabilities.json"
+      fi
+      if [ -n "$(params.use-profile-json)" ] && [ "$(params.use-profile-json)" != "{}" ]; then
+        printf '%s\n' '$(params.use-profile-json)' > /tmp/dav-use-profile.json
+        OPTIONAL_ARGS="$OPTIONAL_ARGS --use-profile-json @/tmp/dav-use-profile.json"
+      fi
+
+      python -m dav.stages.run_corpus \
+        --corpus-path "$(params.corpus-subdir)" \
+        --output-dir "$(params.output-subdir)" \
+        --consumer-content-path "$(params.spec-subdir)" \
+        --inference-endpoint "$(params.inference-endpoint)" \
+        --inference-model "$(params.inference-model)" \
+        --inference-topology "$(params.inference-topology)" \
+        --mcp-url "$(params.mcp-url)" \
+        --mode "$(params.mode)" \
+        --max-tool-calls "$(params.max-tool-calls)" \
+        --log-level "$(params.log-level)" \
+        $OPTIONAL_ARGS
+  volumes:
+  - name: dav-api-token
+    projected:
+      sources:
+      - serviceAccountToken:
+          path: api-token
+          audience: dav-api
+          expirationSeconds: 3600

@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dav-source-inference
+  namespace: dav
+  labels:
+    app: dav
+    component: sourcing
+    dav.dev/source-type: inference
+  annotations:
+    dav.dev/managed-by: ansible
+    dav.dev/last-applied-by: ansible
+    dav.dev/ansible-managed-initial-endpoint: http://inference.example.local:8000/v1
+    dav.dev/ansible-managed-initial-model: qwen
+data:
+  endpoint: http://inference.example.local:8000/v1
+  model: qwen

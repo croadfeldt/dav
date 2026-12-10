@@ -1,0 +1,15 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dav-review-api-cluster-monitoring-view
+  labels:
+    app: dav-review
+    component: review-console-monitoring
+subjects:
+- kind: ServiceAccount
+  name: dav-review-api
+  namespace: dav
+roleRef:
+  kind: ClusterRole
+  name: cluster-monitoring-view
+  apiGroup: rbac.authorization.k8s.io

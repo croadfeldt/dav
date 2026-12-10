@@ -1,0 +1,31 @@
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: dav-review-ui
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+    dav.io/build-on-merge: 'true'
+  annotations:
+    dav.io/watch-paths: review-console/ui
+    argocd.argoproj.io/sync-options: Replace=true
+spec:
+  runPolicy: Serial
+  source:
+    type: Git
+    git:
+      uri: https://github.com/croadfeldt/dav.git
+      ref: main
+    contextDir: review-console/ui
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Containerfile
+  output:
+    to:
+      kind: ImageStreamTag
+      name: dav-review-ui:latest
+  triggers:
+  - type: ConfigChange
+  successfulBuildsHistoryLimit: 5
+  failedBuildsHistoryLimit: 5

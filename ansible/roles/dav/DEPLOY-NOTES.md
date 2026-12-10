@@ -43,6 +43,19 @@ _2026-06-29. How DAV is deployed + the gotchas that bite. Keep current._
   is committed (a Git build of `review-console/api` cannot reach `engine/`);
   `tests/check_vendored.py` refuses any difference from `engine/`.
 
+## GitOps: the role renders to plain manifests (2026-12)
+- `ansible/render_manifests.py --vars <site-vars> --out <dir>` renders every object the
+  role applies, with Ansible's own templating, into `app/` (Argo CD syncs it),
+  `bootstrap/` (cluster-scoped, apply once), `seed/` (create-only, the app edits them)
+  and `EXCLUDED.txt` (Secrets, Jobs). See `deploy/README.md`.
+- The role stays the single source. A task that creates objects in a way the renderer
+  cannot follow fails the render (CI: `tests/check_render_manifests.py`).
+- `deploy/example/` is the render of `vars.local.yaml.example`; re-render it in the same
+  PR as a template change.
+- The recording worker and the DB backup were hand-applied from
+  `review-console/deploy/`; they are role templates now
+  (`recording-worker-deployment.yaml.j2`, `db-backup.yaml.j2`).
+
 ## Namespace / workloads
 - Namespace **`dav`**. Cluster **api.ocp.roadfeldt.com**. URL **dav.roadfeldt.com (LAN LB 10.0.90.22:8843)**.
 - Deployments: `dav-review-api`, `dav-review-ui`, `dav-review-db`, `dav-docs-mcp`,

@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dav-source-spec
+  namespace: dav
+  labels:
+    app: dav
+    component: sourcing
+    dav.dev/source-type: spec
+  annotations:
+    dav.dev/managed-by: ansible
+    dav.dev/last-applied-by: ansible
+    dav.dev/ansible-managed-initial-url: https://github.com/your-org/your-spec-repo.git
+    dav.dev/ansible-managed-initial-branch: main
+data:
+  repo_url: https://github.com/your-org/your-spec-repo.git
+  repo_branch: main

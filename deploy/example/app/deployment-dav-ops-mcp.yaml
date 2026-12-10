@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dav-ops-mcp
+  namespace: dav
+  labels:
+    app: dav-ops-mcp
+    component: mcp-server
+  annotations:
+    image.openshift.io/triggers: |
+      [{"from":{"kind":"ImageStreamTag","name":"dav-ops-mcp:latest","namespace":"dav"},"fieldPath":"spec.template.spec.containers[?(@.name==\"mcp-server\")].image"}]
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dav-ops-mcp
+  template:
+    metadata:
+      labels:
+        app: dav-ops-mcp
+        component: mcp-server
+    spec:
+      containers:
+      - name: mcp-server
+        image: image-registry.openshift-image-registry.svc:5000/dav/dav-ops-mcp:latest
+        command:
+        - python
+        - server.py
+        - --transport
+        - sse
+        - --host
+        - 0.0.0.0
+        - --port
+        - '8080'
+        env:
+        - name: DAV_API_BASE
+          value: http://dav-review-api.dav.svc:8000
+        - name: DAV_API_VERIFY
+          value: 'true'
+        - name: DAV_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: dav-ops-mcp-token
+              key: token
+              optional: true
+        ports:
+        - containerPort: 8080
+          name: http
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 300m
+            memory: 256Mi
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        livenessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 15
+          periodSeconds: 30

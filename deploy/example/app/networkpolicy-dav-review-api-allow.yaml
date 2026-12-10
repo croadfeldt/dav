@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dav-review-api-allow
+  namespace: dav
+  labels:
+    app: dav-review
+    component: review-console-api
+spec:
+  podSelector:
+    matchLabels:
+      app: dav-review
+      component: review-console-api
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: dav
+    ports:
+    - protocol: TCP
+      port: 8000

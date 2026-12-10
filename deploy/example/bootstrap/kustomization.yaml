@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- clusterrole-dav-pipeline-clusterrole.yaml
+- clusterrolebinding-dav-pipeline-cluster-binding.yaml
+- clusterrolebinding-dav-review-api-auth-delegator-dav.yaml
+- clusterrolebinding-dav-review-api-cluster-monitoring-view.yaml
+- namespace-dav.yaml
+- subscription-openshift-pipelines-operator-rh.yaml

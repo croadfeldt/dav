@@ -1,0 +1,12 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dav-pipeline-cluster-binding
+subjects:
+- kind: ServiceAccount
+  name: dav-pipeline-sa
+  namespace: dav
+roleRef:
+  kind: ClusterRole
+  name: dav-pipeline-clusterrole
+  apiGroup: rbac.authorization.k8s.io

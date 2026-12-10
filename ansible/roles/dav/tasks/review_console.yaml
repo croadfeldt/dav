@@ -552,3 +552,15 @@
     cmd: "oc -n {{ dav_namespace }} delete cronjob/dav-self-improve-scan --ignore-not-found"
   when: not (dav_self_improve_scan_enabled | bool)
   changed_when: false
+
+- name: Deploy the recording worker
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'recording-worker-deployment.yaml.j2') | from_yaml_all | select | list }}"
+  when: dav_recording_worker_enabled | bool
+
+- name: Deploy the DB backup CronJob + PVC
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'db-backup.yaml.j2') | from_yaml_all | select | list }}"
+  when: dav_db_backup_enabled | bool

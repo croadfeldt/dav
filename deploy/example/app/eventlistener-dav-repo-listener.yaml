@@ -1,0 +1,25 @@
+apiVersion: triggers.tekton.dev/v1beta1
+kind: EventListener
+metadata:
+  name: dav-repo-listener
+  namespace: dav
+spec:
+  serviceAccountName: dav-pipeline-sa
+  triggers:
+  - name: on-push
+    interceptors:
+    - ref:
+        name: github
+      params:
+      - name: secretRef
+        value:
+          secretName: github-webhook-secret
+          secretKey: secret
+      - name: eventTypes
+        value:
+        - push
+        - pull_request
+    bindings:
+    - ref: dav-trigger-binding
+    template:
+      ref: dav-trigger-template
