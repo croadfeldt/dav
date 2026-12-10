@@ -236,6 +236,7 @@ review_console_runs_pipelinerun_listing_label: "app.kubernetes.io/part-of=dav"
 # minted out of band, never templated here.
 dav_fixture_battery_enabled: true
 dav_fixture_battery_schedule: "0 9 * * *"        # 09:00 UTC = 3am Central
+dav_fixture_battery_suspend: false
 dav_fixture_battery_repo: "https://github.com/croadfeldt/dav.git"
 dav_fixture_battery_branch: "main"
 dav_fixture_battery_secret: "dav-fixture-cron"
@@ -277,6 +278,7 @@ dav_fixture_battery_sample_count: 3
 # two never contend for the GPU at once.
 dav_target_readiness_enabled: true
 dav_target_readiness_schedule: "30 10 * * *"     # 10:30 UTC = 4:30am Central
+dav_target_readiness_suspend: false
 dav_target_readiness_project: "20"
 dav_target_readiness_set_id: 29
 dav_target_readiness_sample_count: 3
@@ -306,3 +308,13 @@ dav_build_on_merge_schedule: "*/10 * * * *"
 dav_build_on_merge_image: registry.access.redhat.com/ubi9/python-311:latest
 # The review console's recording worker (review-console/api/Containerfile.worker).
 dav_recording_worker_enabled: false
+dav_recording_worker_whisper_model: small.en
+dav_recording_worker_poll_seconds: 5
+
+# --- Review console DB backup (pg_dump CronJob + RWX PVC) ---
+dav_db_backup_enabled: true
+dav_db_backup_schedule: "0 6 * * *"       # 06:00 UTC daily
+dav_db_backup_retention_days: 14
+dav_db_backup_pvc_size: 20Gi
+# Must offer ReadWriteMany. Empty = the cluster default class.
+dav_db_backup_storage_class: "{{ dav_workspace_pvc_storage_class | default('') }}"

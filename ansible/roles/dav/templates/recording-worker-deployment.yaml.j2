@@ -1,38 +1,17 @@
-# dav-recording-worker (#176) — dedicated worker for the recording→UC pipeline.
-# Build:  oc -n dav start-build dav-recording-worker --from-dir=review-console/api --follow
-# (BuildConfig uses Containerfile.worker in that context.) The Deployment auto-rolls on push.
-apiVersion: image.openshift.io/v1
-kind: ImageStream
-metadata:
-  name: dav-recording-worker
-  namespace: dav
-spec:
-  lookupPolicy:
-    local: true
----
-apiVersion: build.openshift.io/v1
-kind: BuildConfig
-metadata:
-  name: dav-recording-worker
-  namespace: dav
-spec:
-  source:
-    type: Binary
-    binary: {}
-  strategy:
-    type: Docker
-    dockerStrategy:
-      dockerfilePath: Containerfile.worker
-  output:
-    to:
-      kind: ImageStreamTag
-      name: dav-recording-worker:latest
+{# The recording worker (#176): turns uploaded recordings into use cases.
+   Its image is built by image-builds.yaml.j2 (review-console/api,
+   Containerfile.worker). Was hand-applied from
+   review-console/deploy/recording-worker.yaml until 2026-12.
+   Vars: dav_recording_worker_enabled, dav_recording_worker_whisper_model,
+         dav_recording_worker_poll_seconds.
+#}
+{% if dav_recording_worker_enabled | bool %}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: dav-recording-worker
-  namespace: dav
+  namespace: {{ dav_namespace }}
   labels:
     app: dav-recording-worker
   annotations:
@@ -50,7 +29,7 @@ spec:
     spec:
       containers:
         - name: worker
-          image: image-registry.openshift-image-registry.svc:5000/dav/dav-recording-worker:latest
+          image: image-registry.openshift-image-registry.svc:5000/{{ dav_namespace }}/dav-recording-worker:latest
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -58,9 +37,9 @@ spec:
                   name: dav-review-db-creds
                   key: dsn
             - name: WHISPER_MODEL
-              value: small.en
+              value: {{ dav_recording_worker_whisper_model }}
             - name: RECORDING_POLL_SECONDS
-              value: "5"
+              value: "{{ dav_recording_worker_poll_seconds }}"
           resources:
             requests:
               cpu: "200m"
@@ -68,3 +47,4 @@ spec:
             limits:
               cpu: "4"
               memory: "2Gi"
+{% endif %}

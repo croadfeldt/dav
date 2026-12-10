@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dav-ops-mcp
+  namespace: dav
+spec:
+  selector:
+    app: dav-ops-mcp
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http

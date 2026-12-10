@@ -1,0 +1,80 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: dav-git-sync
+  namespace: dav
+  annotations:
+    dav.dev/source-type: consumer
+    dav.dev/source-repo-url-default: https://github.com/your-org/your-spec-repo.git
+    dav.dev/source-repo-branch-default: main
+spec:
+  description: |
+    Clone a git repo into a subdirectory of the shared workspace.
+  params:
+  - name: repo-url
+    type: string
+    default: https://github.com/your-org/your-spec-repo.git
+  - name: repo-branch
+    type: string
+    default: main
+  - name: target-subdir
+    type: string
+    description: |
+      Subdirectory of the workspace to clone into (e.g. "spec" or
+      "corpus"). Will be created if it doesn't exist; will be reused
+      if it does (fetch + checkout).
+    default: repo
+  - name: commit-sha
+    type: string
+    description: |
+      Optional commit SHA to check out after cloning. Empty string
+      means use the branch HEAD.
+    default: ''
+  workspaces:
+  - name: source
+    description: Shared workspace where the repo will be cloned.
+  steps:
+  - name: clone
+    image: alpine/git:latest
+    script: |
+      #!/bin/sh
+      set -e
+      TARGET_DIR="$(workspaces.source.path)/$(params.target-subdir)"
+
+      if [ -d "$TARGET_DIR/.git" ]; then
+        echo "Repo at $TARGET_DIR exists; fetching updates..."
+        cd "$TARGET_DIR"
+        # --force lets us pull in non-fast-forward updates (force-pushes
+        # to upstream branches), updating the local ref even if it
+        # would otherwise reject as non-FF. Without this, a force-push
+        # to origin/<branch> leaves the local checkout permanently stuck.
+        git fetch --force origin
+        if [ -n "$(params.commit-sha)" ]; then
+          git checkout $(params.commit-sha) || git checkout $(params.repo-branch)
+        else
+          # Mirror upstream exactly — drop any divergent local commits
+          # or working-tree state. The corpus PVC is read-only as far
+          # as DAV is concerned, so we never have local commits worth
+          # preserving; the task should always converge to upstream.
+          git checkout $(params.repo-branch)
+          git reset --hard origin/$(params.repo-branch)
+        fi
+      else
+        if [ -e "$TARGET_DIR" ]; then
+          # Stale state from a prior aborted run: directory or file
+          # exists at the target path but isn't a valid git checkout.
+          # Clear it so the fresh clone has an empty destination.
+          echo "Stale state at $TARGET_DIR (no .git/); removing before fresh clone..."
+          rm -rf "$TARGET_DIR"
+        fi
+        echo "Cloning $(params.repo-url) into $TARGET_DIR..."
+        git clone --branch $(params.repo-branch) $(params.repo-url) "$TARGET_DIR"
+        cd "$TARGET_DIR"
+        if [ -n "$(params.commit-sha)" ]; then
+          git checkout $(params.commit-sha) || true
+        fi
+      fi
+
+      echo "HEAD: $(git rev-parse HEAD)"
+      echo "Branch: $(params.repo-branch)"
+      echo "Files: $(find . -name '*.yaml' -o -name '*.md' 2>/dev/null | wc -l)"

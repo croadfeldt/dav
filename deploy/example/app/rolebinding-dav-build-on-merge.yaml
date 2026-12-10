@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dav-build-on-merge
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+subjects:
+- kind: ServiceAccount
+  name: dav-build-on-merge
+  namespace: dav
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dav-build-on-merge

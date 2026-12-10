@@ -1,0 +1,11 @@
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerBinding
+metadata:
+  name: dav-trigger-binding
+  namespace: dav
+spec:
+  params:
+  - name: commit-sha
+    value: $(body.after)
+  - name: pr-number
+    value: $(body.pull_request.number)

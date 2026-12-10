@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dav-review-sourcing
+  namespace: dav
+  labels:
+    app: dav-review
+    component: review-console-sourcing
+subjects:
+- kind: ServiceAccount
+  name: dav-review-api
+  namespace: dav
+roleRef:
+  kind: Role
+  name: dav-review-sourcing
+  apiGroup: rbac.authorization.k8s.io

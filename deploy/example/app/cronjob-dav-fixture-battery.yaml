@@ -1,0 +1,65 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dav-fixture-battery
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: fixture-battery
+spec:
+  schedule: 0 9 * * *
+  suspend: false
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 600
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 30600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: dav
+            app.kubernetes.io/component: fixture-battery
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: battery
+            image: image-registry.openshift-image-registry.svc:5000/dav/dav-engine:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              git clone --depth 1 --branch main \
+                https://github.com/croadfeldt/dav.git /tmp/dav
+              exec python3 /tmp/dav/fixtures/nightly_battery.py
+            env:
+            - name: DAV_API_URL
+              value: http://dav-review-api.dav.svc:8000
+            - name: DAV_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: dav-fixture-cron
+                  key: token
+            - name: INFERENCE_URL
+              value: http://r9700-llm.llm-serving.svc/v1
+            - name: DAV_FIXTURES_PROJECT
+              value: '760'
+            - name: BATTERY_ENABLE_THINKING
+              value: ''
+            - name: BATTERY_CEILING_MIN
+              value: '480'
+            - name: BATTERY_REQUEST_TIMEOUT
+              value: '3600'
+            - name: SAMPLE_COUNT
+              value: '3'
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi

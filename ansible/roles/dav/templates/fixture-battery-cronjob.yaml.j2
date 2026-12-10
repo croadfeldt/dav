@@ -26,6 +26,8 @@ metadata:
     app.kubernetes.io/component: fixture-battery
 spec:
   schedule: "{{ dav_fixture_battery_schedule }}"
+  # Paused without deleting the CronJob (e.g. to keep a model free).
+  suspend: {{ dav_fixture_battery_suspend | bool | lower }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dav-recording-worker
+  namespace: dav
+  labels:
+    app: dav-recording-worker
+  annotations:
+    image.openshift.io/triggers: |
+      [{"from":{"kind":"ImageStreamTag","name":"dav-recording-worker:latest"},"fieldPath":"spec.template.spec.containers[0].image"}]
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dav-recording-worker
+  template:
+    metadata:
+      labels:
+        app: dav-recording-worker
+    spec:
+      containers:
+      - name: worker
+        image: image-registry.openshift-image-registry.svc:5000/dav/dav-recording-worker:latest
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: dav-review-db-creds
+              key: dsn
+        - name: WHISPER_MODEL
+          value: small.en
+        - name: RECORDING_POLL_SECONDS
+          value: '5'
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: '4'
+            memory: 2Gi

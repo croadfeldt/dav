@@ -1,0 +1,24 @@
+apiVersion: triggers.tekton.dev/v1beta1
+kind: TriggerTemplate
+metadata:
+  name: dav-trigger-template
+  namespace: dav
+spec:
+  params:
+  - name: commit-sha
+  - name: pr-number
+    default: ''
+  resourcetemplates:
+  - apiVersion: tekton.dev/v1
+    kind: PipelineRun
+    metadata:
+      generateName: dav-stage2-
+    spec:
+      pipelineRef:
+        name: dav-stage2
+      workspaces:
+      - name: shared-data
+        persistentVolumeClaim:
+          claimName: dav-workspace
+      taskRunTemplate:
+        serviceAccountName: dav-pipeline-sa

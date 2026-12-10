@@ -1,0 +1,302 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: dav-stage2
+  namespace: dav
+  labels:
+    app.kubernetes.io/part-of: dav
+spec:
+  description: |
+    Run DAV stage 2 across the consumer's full UC corpus.
+  params:
+  - name: consumer-spec-repo-url
+    type: string
+    default: https://github.com/your-org/your-spec-repo.git
+  - name: consumer-spec-repo-branch
+    type: string
+    default: main
+  - name: spec-subdir
+    type: string
+    default: spec
+  - name: corpus-subdir
+    type: string
+    default: corpus
+  - name: corpus-uc-subpath
+    type: string
+    default: use-cases
+  - name: corpus-namespaces
+    type: string
+    default: ''
+  - name: spec-namespaces
+    type: string
+    default: ''
+  - name: mode
+    type: string
+    default: verification
+  - name: sample-count
+    type: string
+    default: ''
+  - name: sample-concurrency
+    type: string
+    default: ''
+  - name: uc-concurrency
+    type: string
+    default: ''
+  - name: halt-on-error
+    type: string
+    default: 'false'
+  - name: uc-handles
+    type: string
+    default: ''
+  - name: uc-uuids
+    type: string
+    default: ''
+  - name: known-capability-ids
+    type: string
+    default: ''
+  - name: stage2-context
+    type: string
+    default: ''
+  - name: capability-catalog-b64
+    type: string
+    default: ''
+  - name: tag-untagged-gaps
+    type: string
+    default: ''
+  - name: derived-verdicts
+    type: string
+    default: ''
+  - name: criterion-anchor
+    type: string
+    default: ''
+  - name: multi-lens
+    type: string
+    default: ''
+  - name: managed-uc-uuids
+    type: string
+    default: ''
+  - name: console-api-url
+    type: string
+    default: ''
+  - name: inference-endpoint
+    type: string
+    default: http://inference.example.local:8000/v1
+  - name: inference-model
+    type: string
+    default: qwen
+  - name: pass1-inference-endpoint
+    type: string
+    default: ''
+  - name: pass1-inference-model
+    type: string
+    default: ''
+  - name: inference-topology
+    type: string
+    default: ''
+  - name: mcp-url
+    type: string
+    default: http://dav-docs-mcp.dav.svc:8080
+  - name: consumer-profile-path
+    type: string
+    default: ''
+  - name: use-key
+    type: string
+    default: ''
+  - name: capabilities-json
+    type: string
+    default: ''
+  - name: use-profile-json
+    type: string
+    default: ''
+  - name: stage2-two-pass
+    type: string
+    default: '1'
+  - name: grounding-nudge
+    type: string
+    default: '0'
+  - name: enable-thinking
+    type: string
+    default: ''
+  - name: max-tokens
+    type: string
+    default: ''
+  - name: request-timeout-seconds
+    type: string
+    default: '1700'
+  workspaces:
+  - name: shared-data
+    description: |
+      Shared workspace. Two upstream sync tasks populate <spec-subdir>
+      and <corpus-subdir>; the run-corpus task reads from both and
+      writes results to results/<run-id>/.
+  tasks:
+  - name: cleanup-workspace
+    timeout: 5m
+    params:
+    - name: run-dir
+      value: $(context.pipelineRun.name)
+    taskSpec:
+      params:
+      - name: run-dir
+        type: string
+      workspaces:
+      - name: source
+      steps:
+      - name: wipe-run-source
+        image: registry.access.redhat.com/ubi9/ubi-minimal
+        script: |
+          #!/bin/sh
+          set -e
+          cd "$(workspaces.source.path)"
+          RUN_DIR="$(params.run-dir)"
+          echo "Per-run source root: $RUN_DIR (under $(workspaces.source.path))"
+          if [ -e "$RUN_DIR" ]; then
+            echo "Removing existing $RUN_DIR/ (stale from a same-name retry)"
+            rm -rf "$RUN_DIR"
+          fi
+          mkdir -p "$RUN_DIR"
+          echo "Clean source root ready."
+    workspaces:
+    - name: source
+      workspace: shared-data
+  - name: sync-spec
+    timeout: 10m
+    runAfter:
+    - cleanup-workspace
+    taskRef:
+      name: dav-git-sync
+    workspaces:
+    - name: source
+      workspace: shared-data
+    params:
+    - name: repo-url
+      value: $(params.consumer-spec-repo-url)
+    - name: repo-branch
+      value: $(params.consumer-spec-repo-branch)
+    - name: target-subdir
+      value: $(context.pipelineRun.name)/$(params.spec-subdir)
+  - name: sync-corpus
+    timeout: 10m
+    runAfter:
+    - cleanup-workspace
+    taskRef:
+      name: dav-git-sync-multi-corpus
+    workspaces:
+    - name: source
+      workspace: shared-data
+    params:
+    - name: workspace-subdir
+      value: $(context.pipelineRun.name)/$(params.corpus-subdir)
+    - name: corpus-namespaces
+      value: $(params.corpus-namespaces)
+    - name: legacy-uc-subpath
+      value: $(params.corpus-uc-subpath)
+  - name: run-corpus
+    timeout: 24h
+    runAfter:
+    - sync-spec
+    - sync-corpus
+    taskRef:
+      name: dav-run-corpus
+    workspaces:
+    - name: source
+      workspace: shared-data
+    params:
+    - name: corpus-subdir
+      value: $(context.pipelineRun.name)/$(params.corpus-subdir)
+    - name: spec-subdir
+      value: $(context.pipelineRun.name)/$(params.spec-subdir)
+    - name: output-subdir
+      value: results
+    - name: mode
+      value: $(params.mode)
+    - name: sample-count
+      value: $(params.sample-count)
+    - name: sample-concurrency
+      value: $(params.sample-concurrency)
+    - name: uc-concurrency
+      value: $(params.uc-concurrency)
+    - name: halt-on-error
+      value: $(params.halt-on-error)
+    - name: uc-handles
+      value: $(params.uc-handles)
+    - name: uc-uuids
+      value: $(params.uc-uuids)
+    - name: known-capability-ids
+      value: $(params.known-capability-ids)
+    - name: stage2-context
+      value: $(params.stage2-context)
+    - name: capability-catalog-b64
+      value: $(params.capability-catalog-b64)
+    - name: tag-untagged-gaps
+      value: $(params.tag-untagged-gaps)
+    - name: derived-verdicts
+      value: $(params.derived-verdicts)
+    - name: criterion-anchor
+      value: $(params.criterion-anchor)
+    - name: multi-lens
+      value: $(params.multi-lens)
+    - name: managed-uc-uuids
+      value: $(params.managed-uc-uuids)
+    - name: console-api-url
+      value: $(params.console-api-url)
+    - name: inference-endpoint
+      value: $(params.inference-endpoint)
+    - name: inference-model
+      value: $(params.inference-model)
+    - name: pass1-inference-endpoint
+      value: $(params.pass1-inference-endpoint)
+    - name: pass1-inference-model
+      value: $(params.pass1-inference-model)
+    - name: inference-topology
+      value: $(params.inference-topology)
+    - name: mcp-url
+      value: $(params.mcp-url)
+    - name: consumer-profile-path
+      value: $(params.consumer-profile-path)
+    - name: spec-namespaces
+      value: $(params.spec-namespaces)
+    - name: use-key
+      value: $(params.use-key)
+    - name: capabilities-json
+      value: $(params.capabilities-json)
+    - name: use-profile-json
+      value: $(params.use-profile-json)
+    - name: stage2-two-pass
+      value: $(params.stage2-two-pass)
+    - name: grounding-nudge
+      value: $(params.grounding-nudge)
+    - name: enable-thinking
+      value: $(params.enable-thinking)
+    - name: max-tokens
+      value: $(params.max-tokens)
+    - name: request-timeout-seconds
+      value: $(params.request-timeout-seconds)
+  finally:
+  - name: gc-run-source
+    params:
+    - name: run-dir
+      value: $(context.pipelineRun.name)
+    taskSpec:
+      params:
+      - name: run-dir
+        type: string
+      workspaces:
+      - name: source
+      steps:
+      - name: wipe-run-source
+        image: registry.access.redhat.com/ubi9/ubi-minimal
+        script: |
+          #!/bin/sh
+          set -e
+          cd "$(workspaces.source.path)"
+          RUN_DIR="$(params.run-dir)"
+          if [ -n "$RUN_DIR" ] && [ -e "$RUN_DIR" ]; then
+            echo "GC: removing per-run source tree $RUN_DIR/"
+            rm -rf "$RUN_DIR"
+          else
+            echo "GC: nothing to remove for $RUN_DIR/"
+          fi
+    workspaces:
+    - name: source
+      workspace: shared-data

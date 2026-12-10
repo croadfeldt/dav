@@ -36,3 +36,6 @@ jobs:
         working-directory: review-console/api
       # Build on merge: when the in-cluster watcher builds and when it does not.
       - run: python3 tests/check_build_on_merge.py
+      # The role renders to plain manifests (GitOps), and deploy/example is the
+      # current render of the example site vars.
+      - run: python3 tests/check_render_manifests.py
