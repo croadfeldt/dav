@@ -1,0 +1,116 @@
+{# Build on merge. A CronJob that starts an image build when the source branch
+   has a commit under a BuildConfig's watched paths. The logic and its rules
+   are in deploy/build-on-merge/build_on_merge.py, mounted from a ConfigMap.
+   Outbound calls only (a clone and the Kubernetes API), because GitHub cannot
+   reach the cluster. Pause it with `oc patch cronjob dav-build-on-merge -p
+   '{"spec":{"suspend":true}}'` while testing a binary build you want kept;
+   it already leaves binary builds alone until the next merge that touches them.
+   Vars: dav_build_on_merge_enabled, dav_build_on_merge_schedule,
+         dav_build_on_merge_image.
+#}
+{% if dav_build_on_merge_enabled | bool %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dav-build-on-merge
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dav-build-on-merge
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+rules:
+  - apiGroups: ["build.openshift.io"]
+    resources: ["buildconfigs", "builds"]
+    verbs: ["get", "list"]
+  - apiGroups: ["build.openshift.io"]
+    resources: ["buildconfigs/instantiate"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dav-build-on-merge
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+subjects:
+  - kind: ServiceAccount
+    name: dav-build-on-merge
+    namespace: {{ dav_namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dav-build-on-merge
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dav-build-on-merge
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+data:
+  build_on_merge.py: |
+    {{ lookup('file', role_path ~ '/../../../deploy/build-on-merge/build_on_merge.py') | indent(4) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dav-build-on-merge
+  namespace: {{ dav_namespace }}
+  labels:
+    app.kubernetes.io/part-of: dav
+    app.kubernetes.io/component: build-on-merge
+spec:
+  schedule: "{{ dav_build_on_merge_schedule }}"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: dav
+            app.kubernetes.io/component: build-on-merge
+        spec:
+          serviceAccountName: dav-build-on-merge
+          restartPolicy: Never
+          containers:
+            - name: build-on-merge
+              image: {{ dav_build_on_merge_image }}
+              command: ["python3", "/opt/build-on-merge/build_on_merge.py"]
+              env:
+                - name: HOME
+                  value: /tmp
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/build-on-merge
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+          volumes:
+            - name: script
+              configMap:
+                name: dav-build-on-merge
+{% endif %}

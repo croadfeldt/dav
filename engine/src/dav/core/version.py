@@ -24,6 +24,7 @@ under normal conditions).
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -121,6 +122,13 @@ def engine_commit_string() -> str:
                 _ENGINE_COMMIT_CACHE = value
                 return _ENGINE_COMMIT_CACHE
             break
+    # An image built by OpenShift from Git (dav-build-on-merge) keeps the
+    # placeholder file: nothing writes BUILD_COMMIT into a Git checkout. The
+    # build sets OPENSHIFT_BUILD_COMMIT in the image's environment instead.
+    built = os.environ.get("OPENSHIFT_BUILD_COMMIT", "").strip()
+    if built:
+        _ENGINE_COMMIT_CACHE = built
+        return _ENGINE_COMMIT_CACHE
     root = _engine_repo_root()
     _ENGINE_COMMIT_CACHE = _run_git(["rev-parse", "HEAD"], root)
     return _ENGINE_COMMIT_CACHE

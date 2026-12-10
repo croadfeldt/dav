@@ -18,10 +18,35 @@ _2026-06-29. How DAV is deployed + the gotchas that bite. Keep current._
   ```
   The API runs schema.sql + migrations on startup (tenant-aware via `db_bootstrap.py`).
 
+## Images build from Git on merge (2026-12)
+- Every BuildConfig builds from **`dav_source_repo_url` at `dav_source_ref`** (default
+  this repo's `main`), defined once in `templates/image-builds.yaml.j2`:
+  `dav-engine`, `dav-docs-mcp`, `dav-ops-mcp`, `dav-review-api`, `dav-review-ui`,
+  `dav-recording-worker`.
+- **CronJob `dav-build-on-merge`** (every 10 minutes) starts a build when `main` has a
+  commit under that image's directory (`dav.io/watch-paths`, default `contextDir`).
+  It makes outbound calls only; GitHub cannot reach this cluster, so a webhook
+  trigger would never fire. Logic and rules: `deploy/build-on-merge/build_on_merge.py`;
+  tests: `tests/check_build_on_merge.py`.
+- The ImageStream triggers then roll the Deployments; Tekton runs pull
+  `dav-engine:latest` at the next run.
+- A **binary build** (`oc start-build ... --from-dir=...`, the fast loop above, or this
+  role) still works and overrides Git for that one build. The watcher ignores binary
+  builds, so yours stays until the next merge that touches that image. To keep it
+  longer: `oc patch cronjob dav-build-on-merge -n dav -p '{"spec":{"suspend":true}}'`.
+- **Commit stamp:** a Git build sets `OPENSHIFT_BUILD_COMMIT` in the image; the engine
+  (`dav.core.version`) and the UI page read it. Binary builds keep the old paths
+  (`BUILD_COMMIT` file, `DAV_REPO_COMMIT` build arg).
+- **Upgrading a BuildConfig made by an older role:** the API refuses a Git source next
+  to the old Binary one, so `tasks/builds.yaml` replaces them (`force: true`).
+- The API's copy of the engine comparator, `review-console/api/app/_vendor/compare.py`,
+  is committed (a Git build of `review-console/api` cannot reach `engine/`);
+  `tests/check_vendored.py` refuses any difference from `engine/`.
+
 ## Namespace / workloads
 - Namespace **`dav`**. Cluster **api.ocp.roadfeldt.com**. URL **dav.roadfeldt.com (LAN LB 10.0.90.22:8843)**.
 - Deployments: `dav-review-api`, `dav-review-ui`, `dav-review-db`, `dav-docs-mcp`,
-  `dav-recording-worker`. BuildConfigs are binary.
+  `dav-recording-worker`. BuildConfigs build from Git (see above).
 
 ## Storage — RWX CephFS (external ODF)
 - `dav-review-api` mounts **RWX CephFS** PVCs: **`dav-workspace`**, **`dav-uc-repos`**.

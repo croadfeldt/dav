@@ -22,9 +22,22 @@ LABEL org.opencontainers.image.title="dav-review-ui" \
       io.k8s.display-name="DCM Review UI" \
       io.openshift.expose-services="8080:http"
 
-COPY index.html /opt/app-root/src/index.html
 # Stamp the build commit into the page so the running build is visible in-app
 # (account menu + console) — makes a stale browser cache obvious at a glance.
-RUN sed -i "s/__DAV_BUILD__/${DAV_REPO_COMMIT}/g" /opt/app-root/src/index.html
+# Two paths set it:
+#   - a binary build from Ansible passes DAV_REPO_COMMIT; it is stamped here;
+#   - a build from Git (dav-build-on-merge) has no such arg, but OpenShift puts
+#     OPENSHIFT_BUILD_COMMIT in the image's environment; the page is stamped
+#     when the container starts.
+# The page is written to /tmp at start (writable under any UID) and served
+# through a symlink, so no image directory has to be writable.
+COPY index.html /opt/app-root/index.html.in
+USER 0
+RUN if [ "${DAV_REPO_COMMIT}" != "unknown" ]; then \
+      sed -i "s/__DAV_BUILD__/${DAV_REPO_COMMIT}/g" /opt/app-root/index.html.in; \
+    fi && \
+    chmod a+r /opt/app-root/index.html.in && \
+    ln -sf /tmp/index.html /opt/app-root/src/index.html
+USER 1001
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["/bin/sh", "-c", "sed \"s/__DAV_BUILD__/${OPENSHIFT_BUILD_COMMIT:-unknown}/g\" /opt/app-root/index.html.in > /tmp/index.html && exec nginx -g 'daemon off;'"]

@@ -33,6 +33,17 @@
     - inference
     - never   # explicit opt-in: --tags vllm
 
+- name: Image builds (Git-source BuildConfigs) and build on merge
+  ansible.builtin.import_tasks: builds.yaml
+  tags:
+    - builds
+    - mcp
+    - engine
+    - pipeline
+    - review-console
+    - review
+    - infrastructure
+
 - name: Build and deploy MCP servers
   ansible.builtin.import_tasks: mcp_servers.yaml
   tags:

@@ -1,0 +1,26 @@
+---
+# The image builds: an ImageStream and a Git-source BuildConfig per DAV image,
+# plus the dav-build-on-merge CronJob that builds them when main changes.
+# Applied before any task that starts a build. See templates/image-builds.yaml.j2.
+
+# force: replaces each BuildConfig instead of merging into it. A merge would
+# keep fields the template no longer sets (a Binary source, stale buildArgs),
+# so a BuildConfig made by an older version of this role would never become
+# a Git build.
+- name: Apply ImageStreams and Git-source BuildConfigs
+  kubernetes.core.k8s:
+    state: present
+    force: true
+    definition: "{{ lookup('template', 'image-builds.yaml.j2') | from_yaml_all | select | list }}"
+
+- name: Deploy the build-on-merge CronJob + RBAC
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'build-on-merge.yaml.j2') | from_yaml_all | select | list }}"
+  when: dav_build_on_merge_enabled | bool
+
+- name: Remove the build-on-merge CronJob when disabled
+  ansible.builtin.command:
+    cmd: "oc -n {{ dav_namespace }} delete cronjob/dav-build-on-merge --ignore-not-found"
+  when: not (dav_build_on_merge_enabled | bool)
+  changed_when: false
